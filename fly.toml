@@ -1,0 +1,31 @@
+app = "mnemos-langgraph-chat"
+primary_region = "sin"   # Singapore: the closest Fly region to India (bom is not offered)
+
+[build]
+
+[env]
+  MNEMOS_PUBLIC = "1"
+
+[mounts]
+  source = "mnemos_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "60s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/healthz"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
+
+swap_size_mb = 512

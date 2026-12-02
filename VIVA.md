@@ -102,6 +102,78 @@ The `recall` node always calls `recall_memory` (deterministic, so answers stay r
 2. MCP returns list results as several content blocks, which needed parsing per block.
 3. If the MCP server is down, the API falls back to the classic engine so the chat never breaks.
 
+## LangGraph Web UI Chat (assignment focus)
+
+**Q: In one sentence, what is your project?**
+A chat web app where every message is processed by a LangGraph `StateGraph`: it checks memory mode and identity, saves the message, recalls memories over MCP, lets a LangChain agent answer, validates citations, saves the answer and sometimes starts a second "sleep" graph that builds long-term memory.
+
+**Q: What is a `StateGraph`?**
+A LangGraph object where you register **nodes** (Python functions) and **edges** (which node runs next), then `compile()` it into a runnable. Every node receives the current **state** and returns a dict of the keys it wants to change. LangGraph merges that into the state and moves to the next node. In `app/graph.py`, `build_graph()` adds 8 nodes and `chat_graph = build_graph()` is the compiled graph. `run_turn()` calls `chat_graph.ainvoke(...)` once per message.
+
+**Q: What is in your state?**
+`TurnState`, a `TypedDict`: `profile`, `session_id`, `message`, `use_memory`, `skip_identity`, `history`, `identity_check`, `user_episode`, `trace` (recalled memories), `memory_block`, `answer`, `assistant_episode`, `sleep_triggered`, `incognito`, `steps`, `tool_calls`. The sleep graph has its own `SleepState` (`agent`, `cycle`, `episodes`, `extracted`, `report`).
+
+**Q: What is a reducer and where do you use one?**
+By default, when a node returns a key, the new value replaces the old one. A reducer changes that rule. `steps: Annotated[list, operator.add]` means "add the new list to the old one". Every node returns `{"steps": ["its_name"]}`, so at the end `steps` is the full path the turn took, for example `["identity", "save_user", "recall", "agent", "validate", "save_answer", "maybe_sleep"]`. `tool_calls` works the same way. The UI shows both.
+
+**Q: Name the nodes in order.**
+`identity → save_user → recall → agent → validate → save_answer → maybe_sleep`, plus `incognito` as the other branch. Eight nodes.
+
+**Q: What are your conditional edges?**
+Two in the chat graph:
+1. From `START`: `"identity" if use_memory else "incognito"`. Memory off goes straight to the incognito answer and then `END`, so nothing is read or saved.
+2. From `identity`: `END if identity_check else "save_user"`. If the message says it's a different person, the turn ends and the UI asks "Are you Arjun?" before any memory is touched.
+The sleep graph has one more: from `load`, `"extract" if episodes else "finish"` (skip the LLM when there's nothing new).
+Note: "route" is not a node. It's the routing function on the conditional edge from `START`.
+
+**Q: Why LangGraph instead of one agent loop or one big function?**
+- **Fixed steps must always happen.** Saving the message, recalling memory and validating citations must run every time. In a free agent loop the LLM could skip them. In the graph they are fixed edges; only the `agent` node is free to choose tools.
+- **Branches are explicit.** Incognito and "new person" are visible edges, not hidden `if` statements.
+- **Inspectable.** The node path (`steps`) is returned to the UI, so you can see exactly what happened in a turn.
+- **Easy to extend.** A new step (for example a safety filter) is one `add_node` and one `add_edge`.
+- **Two graphs, one style.** The sleep cycle uses the same pattern, so both workflows read the same way.
+
+**Q: Is the agent inside the graph also a graph?**
+Yes. LangChain's `create_agent` builds its own small LangGraph internally (model → tools → model … until there are no more tool calls). So the `agent` node is a graph inside a graph. `ToolCallLimitMiddleware(run_limit=3)` caps the tool calls per turn.
+
+**Q: Do you use checkpointing?**
+No. The graphs are compiled without a checkpointer (`g.compile()`), so LangGraph keeps no state between turns. Persistence lives in my own databases: SQLite (every message, by session), Qdrant (facts) and MongoDB (skills). Each turn rebuilds its context from them (the `agent` node loads the last 12 messages of the session from SQLite). I chose this because memory is the topic of the project, so I wanted it stored in inspectable tables, with provenance and forgetting, not as opaque checkpoint snapshots. If I needed pause/resume or human-in-the-loop (for example "approve this fact before saving"), I'd add a checkpointer like `SqliteSaver` with `thread_id = session_id` and use `interrupt()`.
+
+**Q: How does the web UI call the graph?**
+The browser (`static/app.js`) sends `POST /api/chat` with `{profile, session_id, message, use_memory}`. FastAPI (`app/server.py`) calls `run_turn()`, which runs `chat_graph.ainvoke(...)`. The final state comes back as JSON: `answer`, `trace`, `steps`, `tool_calls`, `sleep_triggered`. The UI renders the answer, turns `[F:..]` tags into clickable citations, and shows the node path under "used N memories". The memory drawer polls `GET /api/memory` every 2.5 s to show new facts and the sleep cycle.
+
+**Q: Do you stream tokens?**
+No. One request, one JSON reply after the whole graph finishes. Streaming would need `chat_graph.astream(..., stream_mode="messages")` and a Server-Sent Events endpoint. I kept a single reply because the `validate` node must check citations on the *complete* answer before it's shown.
+
+**Q: Is the graph async?**
+Yes. The nodes are `async def`, and blocking work (SQLite, Groq calls in the classic code) runs in `asyncio.to_thread`, so one slow request doesn't block the FastAPI server. The sleep graph is synchronous and runs in a background thread so the user gets the answer immediately.
+
+**Q: What happens if the graph fails?**
+`api_chat` catches the error, logs it, and answers with the older in-process engine (`classic_turn`). The reply says `engine: classic (LangGraph error: ...)`, so failures are visible, not hidden.
+
+## Deployment
+
+**Q: How is it deployed?**
+On Fly.io with a Dockerfile. One machine runs four processes, started by `deploy/start.sh`: MongoDB, the Qdrant server, the MCP memory server (only on 127.0.0.1, not public) and the FastAPI web UI on port 8000. If any of them exits, the script exits and Fly restarts the machine. Data lives on a 1 GB Fly volume at `/data`. Region `sin` (Singapore), because Fly doesn't offer Mumbai. (Status: the Fly account needs a payment card before the app can be created; everything else is ready.)
+
+**Q: Why run MongoDB and Qdrant inside the same container?**
+It's the smallest change that keeps all three memory layers real without signing up for a hosted database. Both store their data on the volume, so memories survive restarts.
+
+**Q: Why not Qdrant's embedded mode?**
+Embedded mode locks its folder to one process, but here two processes (the web UI and the MCP server) open the same memory. So production uses the Qdrant server binary, exactly like `run.sh` does locally.
+
+**Q: How do you keep the cost near zero?**
+`auto_stop_machines = "stop"` and `min_machines_running = 0`: Fly stops the machine when there's no traffic and starts it on the next request. The embedding model is baked into the image at build time, so a cold start only waits for the databases (~15-30 s), not for a download.
+
+**Q: The public URL spends your Groq quota. How do you protect it?**
+A per-IP sliding-window rate limit (15 per 5 minutes, 100 per day) on chat, sleep and the poison test, using Fly's `Fly-Client-IP` header; a global cap of 1,500 per day; a 1,000-character message limit; and only the last 20 incognito messages are accepted.
+
+**Q: Can visitors see each other's memories?**
+No. Each browser gets a random http-only cookie. Every profile records which cookie created it. The profile list shows only your own profiles, and every memory endpoint returns 404 for someone else's profile. The MCP server is bound to 127.0.0.1, so it can't be reached from outside. "+60 days" is turned off on the demo because the clock is shared.
+
+**Q: Where is the API key?**
+Locally in `.groq_api_key` (gitignored). On Fly it's a secret (`fly secrets set GROQ_API_KEY=...`), injected as an environment variable. It's never in the image or the Git history.
+
 ## Numbers to remember
 - Embeddings: `bge-small-en-v1.5`, 384-dim, local ONNX (free, private).
 - LLMs: `gpt-oss-120b` (answers), `gpt-oss-20b` (extraction, relations, judge), `llama-prompt-guard-2-86m` (injection scoring), all on Groq.

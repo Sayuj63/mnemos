@@ -1,0 +1,10 @@
+.venv
+.git
+data
+bin
+__pycache__
+**/__pycache__
+.groq_api_key
+.env
+Mnemos-Backend-Guide.pdf
+docs

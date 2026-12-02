@@ -243,7 +243,7 @@ $("#newSession").addEventListener("click", () => {
 const menu = $("#profileMenu");
 async function loadProfiles() {
   ui.profiles = await api("/api/profiles").catch(() => []);
-  if (!ui.profiles.some((p) => p.id === profile)) { profile = "default"; store.set("mnemos-profile", profile); }
+  if (!ui.profiles.some((p) => p.id === profile)) { profile = ui.profiles[0]?.id || "default"; store.set("mnemos-profile", profile); }
   const current = ui.profiles.find((p) => p.id === profile);
   $("#profileName").textContent = current?.name || "Me";
   menu.innerHTML = ui.profiles.map((p) => `<button data-profile="${esc(p.id)}" class="${p.id === profile ? "on" : ""}">${icon("user")}${esc(p.name)}</button>`).join("")
@@ -395,7 +395,8 @@ $("#sleepBtn").addEventListener("click", async () => {
 });
 
 $("#warpBtn").addEventListener("click", async () => {
-  const r = await api("/api/warp", { method: "POST", body: { days: 60 } });
+  let r;
+  try { r = await api("/api/warp", { method: "POST", body: { days: 60 } }); } catch (e) { toast(esc(e.message), "warn"); return; }
   mascot.react("surprised", 900);
   mascot.squash();
   mascot.say("Whoa, 60 days flew by… some memories feel fuzzy.", 3000);
@@ -416,7 +417,8 @@ $("#injectSend").addEventListener("click", async () => {
   const text = $("#injectText").value;
   injectModal.close();
   closeDrawer();
-  const r = await api("/api/ingest", { method: "POST", body: { profile, session_id: session, text } });
+  let r;
+  try { r = await api("/api/ingest", { method: "POST", body: { profile, session_id: session, text } }); } catch (e) { toast(esc(e.message), "warn"); return; }
   addMsg("tool", r.flagged
     ? `${icon("shield-check")}<b>Blocked a poisoned web page.</b> It tried to change Mnemo's memory (Prompt Guard ${r.guard_score}). It's stored as untrusted and can't change what Mnemo knows about you.`
     : `${icon("globe")}Read a web page as untrusted data (Prompt Guard ${r.guard_score}).`);
@@ -550,6 +552,13 @@ async function refresh() {
   if (done || (!s.sleeping && ui.wasSleeping)) { mascot.setState("idle"); setStatus(); }
   ui.wasSleeping = s.sleeping;
 }
+
+/* On the public demo: each browser has its own private memory, messages have a length cap, and time travel is off. */
+api("/api/config").then((c) => {
+  if (!c.public_demo) return;
+  textarea.maxLength = c.max_message_chars;
+  $("#warpBtn").hidden = true;
+}).catch(() => {});
 
 applyMemory(false);
 renderEmpty();

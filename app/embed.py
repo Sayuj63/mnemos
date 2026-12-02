@@ -15,7 +15,7 @@ def _get() -> TextEmbedding:
     global _model
     with _lock:
         if _model is None:
-            _model = TextEmbedding(config.EMBED_MODEL, cache_dir=str(config.DATA_DIR / "models"))
+            _model = TextEmbedding(config.EMBED_MODEL, cache_dir=str(config.MODEL_DIR))
     return _model
 
 
