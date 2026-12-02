@@ -49,7 +49,7 @@ function inline(s) {
     .replace(/\[((?:[FEP]:[\w-]+(?:\s*[,;]\s*)?)+)\]/g, (_, inner) =>
       inner.split(/\s*[,;]\s*/).filter(Boolean).map((tag) => {
         const [k, ref] = tag.split(":");
-        return `<button class="cite ${k === "E" ? "ep" : ""}" data-kind="${k}" data-ref="${esc(ref)}" title="Where did I learn this?">${k}:${esc(ref)}</button>`;
+        return `<button class="cite ${k === "E" ? "cite-ep" : ""}" data-kind="${k}" data-ref="${esc(ref)}" title="Where did I learn this?">${k}:${esc(ref)}</button>`;
       }).join(""));
 }
 

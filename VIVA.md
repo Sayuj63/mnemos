@@ -153,8 +153,8 @@ Yes. The nodes are `async def`, and blocking work (SQLite, Groq calls in the cla
 
 ## Deployment
 
-**Q: How is it deployed?**
-On Fly.io with a Dockerfile. One machine runs four processes, started by `deploy/start.sh`: MongoDB, the Qdrant server, the MCP memory server (only on 127.0.0.1, not public) and the FastAPI web UI on port 8000. If any of them exits, the script exits and Fly restarts the machine. Data lives on a 1 GB Fly volume at `/data`. Region `sin` (Singapore), because Fly doesn't offer Mumbai. (Status: the Fly account needs a payment card before the app can be created; everything else is ready.)
+**Q: How would it be deployed?**
+For the submission it runs locally with `./run.sh`. For a cloud copy I prepared Fly.io with a Dockerfile: one machine runs four processes, started by `deploy/start.sh`: MongoDB, the Qdrant server, the MCP memory server (only on 127.0.0.1, not public) and the FastAPI web UI on port 8000. If any of them exits, the script exits and Fly restarts the machine. Data lives on a 1 GB Fly volume at `/data`. Region `sin` (Singapore), because Fly doesn't offer Mumbai. (This is optional: the submission runs locally with `./run.sh`; the Fly files are included but not deployed.)
 
 **Q: Why run MongoDB and Qdrant inside the same container?**
 It's the smallest change that keeps all three memory layers real without signing up for a hosted database. Both store their data on the volume, so memories survive restarts.
